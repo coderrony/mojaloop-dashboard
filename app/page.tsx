@@ -2,6 +2,14 @@
 
 import { useEffect, useState, useCallback } from 'react'
 import { InfoTip } from '@/components/InfoTip'
+import { readJsonResponse } from '@/lib/client-api'
+import {
+  AddParticipantModal,
+  AdjustLimitModal,
+  DepositFundsModal,
+  ToggleStatusModal,
+  type ModalParticipant,
+} from '@/components/ActionModals'
 
 // ── Types matching central-ledger API responses ────────────────────────────
 type AccountBalance = {
@@ -95,13 +103,14 @@ function formatNumber(value: number | undefined, decimals = 2): string {
 function SkeletonRow() {
   return (
     <tr>
-      <th><div className="skeleton" style={{ blockSize: 20, inlineSize: 140 }} /></th>
-      <td><div className="skeleton" style={{ blockSize: 18, inlineSize: 90 }} /></td>
-      <td><div className="skeleton" style={{ blockSize: 18, inlineSize: 64 }} /></td>
-      <td><div className="skeleton" style={{ blockSize: 22, inlineSize: 95 }} /></td>
-      <td><div className="skeleton" style={{ blockSize: 22, inlineSize: 95 }} /></td>
-      <td><div className="skeleton" style={{ blockSize: 22, inlineSize: 115 }} /></td>
-      <td><div className="skeleton" style={{ blockSize: 22, inlineSize: 60 }} /></td>
+      <th><div className="skeleton" style={{ blockSize: 20, inlineSize: 130 }} /></th>
+      <td><div className="skeleton" style={{ blockSize: 18, inlineSize: 85 }} /></td>
+      <td><div className="skeleton" style={{ blockSize: 18, inlineSize: 60 }} /></td>
+      <td><div className="skeleton" style={{ blockSize: 22, inlineSize: 90 }} /></td>
+      <td><div className="skeleton" style={{ blockSize: 22, inlineSize: 90 }} /></td>
+      <td><div className="skeleton" style={{ blockSize: 22, inlineSize: 110 }} /></td>
+      <td><div className="skeleton" style={{ blockSize: 22, inlineSize: 58 }} /></td>
+      <td><div className="skeleton" style={{ blockSize: 24, inlineSize: 145 }} /></td>
     </tr>
   )
 }
@@ -179,75 +188,46 @@ export default function OverviewPage() {
   const [loading, setLoading] = useState(true)
   const [refreshing, setRefreshing] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [statusMessage, setStatusMessage] = useState<string | null>(null)
   const [lastUpdated, setLastUpdated] = useState<string | null>(null)
+
+  // Write modal states
+  const [addOpen, setAddOpen] = useState(false)
+  const [depositTarget, setDepositTarget] = useState<ModalParticipant | null>(null)
+  const [limitTarget, setLimitTarget] = useState<ModalParticipant | null>(null)
+  const [statusTarget, setStatusTarget] = useState<ModalParticipant | null>(null)
 
   const loadData = useCallback(async (isManualRefresh = false) => {
     try {
       setError(null)
       if (isManualRefresh) setRefreshing(true)
 
-      const [participantsRes, limitsRes, modelsRes] = await Promise.all([
-        fetch('/api/participants'),
-        fetch('/api/participants/limits').catch(() => null),
-        fetch('/api/settlement-models').catch(() => null),
-      ])
+      const res = await fetch('/api/overview')
+      const data = await readJsonResponse<{
+        participants: Array<
+          ParticipantApiItem & {
+            balances: AccountBalance[]
+            limits: ParticipantLimitItem[]
+          }
+        >
+        settlementModels: SettlementModelItem[]
+      }>(res)
 
-      const payload = await participantsRes.json()
-      if (!participantsRes.ok) {
-        throw new Error(payload?.error || `HTTP ${participantsRes.status}`)
-      }
-      if (!Array.isArray(payload)) {
-        throw new Error('Unexpected response format from /api/participants')
-      }
-
-      let allLimits: ParticipantLimitItem[] = []
-      if (limitsRes && limitsRes.ok) {
-        const limitsJson = await limitsRes.json()
-        if (Array.isArray(limitsJson)) allLimits = limitsJson
-      }
-
-      if (modelsRes && modelsRes.ok) {
-        const modelsJson = await modelsRes.json()
-        if (Array.isArray(modelsJson)) setSettlementModels(modelsJson)
-      }
+      setSettlementModels(Array.isArray(data.settlementModels) ? data.settlementModels : [])
       setModelsLoading(false)
 
-      // Exclude Hub operator account from the participating institutions table
-      const dfsps = (payload as ParticipantApiItem[]).filter(
-        (p) => p.name.toLowerCase() !== 'hub'
-      )
-
-      setParticipants(
-        dfsps.map((p) => ({
+      const rows: ParticipantRow[] = (Array.isArray(data.participants) ? data.participants : []).map(
+        (p) => ({
           ...p,
-          balances: [],
-          limits: allLimits.filter((l) => l.name === p.name),
-          accountsLoading: true,
-        }))
-      )
-      setLoading(false)
-      setLastUpdated(new Date().toLocaleTimeString())
-
-      // Fetch live account balances per participant in parallel
-      const enriched = await Promise.all(
-        dfsps.map(async (p) => {
-          const pLimits = allLimits.filter((l) => l.name === p.name)
-          try {
-            const accRes = await fetch(`/api/participants/${encodeURIComponent(p.name)}/accounts`)
-            const balances = accRes.ok ? await accRes.json() : []
-            return {
-              ...p,
-              balances: Array.isArray(balances) ? balances : [],
-              limits: pLimits,
-              accountsLoading: false,
-            }
-          } catch {
-            return { ...p, balances: [], limits: pLimits, accountsLoading: false }
-          }
+          balances: Array.isArray(p.balances) ? p.balances : [],
+          limits: Array.isArray(p.limits) ? p.limits : [],
+          accountsLoading: false,
         })
       )
 
-      setParticipants(enriched)
+      setParticipants(rows)
+      setLoading(false)
+      setLastUpdated(new Date().toLocaleTimeString())
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to connect to Mojaloop API')
       setLoading(false)
@@ -260,6 +240,20 @@ export default function OverviewPage() {
   useEffect(() => {
     loadData()
   }, [loadData])
+
+  const handleActionSuccess = useCallback(
+    (message: string, delayMs = 0) => {
+      setStatusMessage(message)
+      if (delayMs > 0) {
+        setTimeout(() => {
+          loadData(true)
+        }, delayMs)
+      } else {
+        loadData(true)
+      }
+    },
+    [loadData]
+  )
 
   // Derived KPI metrics
   const activeCount = participants.filter((p) => Boolean(p.isActive)).length
@@ -384,14 +378,45 @@ export default function OverviewPage() {
         {/* Main Body */}
         <main className="content-container">
           {/* Page Header */}
-          <div style={{ marginBlockEnd: '1.5rem' }}>
-            <h1 style={{ margin: 0, fontSize: '1.5rem', fontWeight: 700, color: 'var(--text-primary)', letterSpacing: '-0.02em' }}>
-              Overview
-            </h1>
-            <p style={{ margin: '0.25rem 0 0', fontSize: '0.875rem', color: 'var(--text-muted)' }}>
-              Manage and monitor the Mojaloop participant ecosystem. Hover over any <strong style={{ color: 'var(--text-secondary)' }}>i</strong> icon for details.
-            </p>
+          <div style={{
+            marginBlockEnd: '1.5rem',
+            display: 'flex',
+            flexWrap: 'wrap',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: '1rem',
+          }}>
+            <div>
+              <h1 style={{ margin: 0, fontSize: '1.5rem', fontWeight: 700, color: 'var(--text-primary)', letterSpacing: '-0.02em' }}>
+                Overview
+              </h1>
+              <p style={{ margin: '0.25rem 0 0', fontSize: '0.875rem', color: 'var(--text-muted)' }}>
+                Manage and monitor the Mojaloop participant ecosystem. Hover over any <strong style={{ color: 'var(--text-secondary)' }}>i</strong> icon for details.
+              </p>
+            </div>
+
+            <button
+              type="button"
+              className="btn-primary"
+              onClick={() => setAddOpen(true)}
+            >
+              + Add DFSP
+            </button>
           </div>
+
+          {/* Success / Status Feedback Banner */}
+          {statusMessage && (
+            <div role="status" aria-live="polite" className="status-banner">
+              <span>{statusMessage}</span>
+              <button
+                type="button"
+                className="btn-secondary"
+                onClick={() => setStatusMessage(null)}
+              >
+                Dismiss
+              </button>
+            </div>
+          )}
 
           {/* Connection Error Alert */}
           {error && (
@@ -495,11 +520,11 @@ export default function OverviewPage() {
                 </h2>
                 <InfoTip
                   label="Participating institutions"
-                  description="Live ledger positions, settlement liquidity, and Net Debit Cap (NDC) risk limits for every onboarded DFSP."
+                  description="Live ledger positions, settlement liquidity, NDC risk limits, and admin controls for every onboarded DFSP."
                 />
               </div>
               <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
-                Source: <code style={{ fontSize: '0.75rem' }}>GET /participants · /accounts · /limits</code>
+                Source: <code style={{ fontSize: '0.75rem' }}>GET/POST/PUT /participants</code>
               </span>
             </div>
 
@@ -510,7 +535,7 @@ export default function OverviewPage() {
               className="table-wrapper"
             >
               <table className="data-table">
-                <caption>Live Mojaloop DFSP participants, ledger balances, and NDC limits</caption>
+                <caption>Live Mojaloop DFSP participants, ledger balances, NDC limits, and controls</caption>
                 <thead>
                   <tr>
                     <th scope="col">
@@ -555,6 +580,12 @@ export default function OverviewPage() {
                         description="Indicates whether this DFSP is currently active and permitted to transact on the hub."
                       />
                     </th>
+                    <th scope="col">
+                      <HeaderWithTip
+                        label="Actions"
+                        description="Deposit funds into settlement account, adjust NDC limits, or activate/deactivate this DFSP."
+                      />
+                    </th>
                   </tr>
                 </thead>
                 <tbody>
@@ -566,7 +597,7 @@ export default function OverviewPage() {
                     </>
                   ) : participants.length === 0 ? (
                     <tr>
-                      <td colSpan={7} style={{ textAlign: 'center', padding: '2.5rem', color: 'var(--text-muted)' }}>
+                      <td colSpan={8} style={{ textAlign: 'center', padding: '2.5rem', color: 'var(--text-muted)' }}>
                         {error
                           ? 'No data loaded — verify central-ledger port 3001 is accessible from this machine.'
                           : 'No participating institutions found.'}
@@ -582,6 +613,7 @@ export default function OverviewPage() {
                         )
                       )
                       const isActive = Boolean(p.isActive)
+                      const hasSettlement = p.balances.some((b) => b.ledgerAccountType === 'SETTLEMENT')
 
                       return (
                         <tr key={p.name}>
@@ -650,6 +682,40 @@ export default function OverviewPage() {
                             <span className={isActive ? 'pill pill-active' : 'pill pill-inactive'}>
                               {isActive ? 'Active' : 'Inactive'}
                             </span>
+                          </td>
+                          <td>
+                            <div className="action-group">
+                              <button
+                                type="button"
+                                className="btn-chip"
+                                disabled={!isActive || !hasSettlement || p.accountsLoading}
+                                title={
+                                  !isActive
+                                    ? 'Activate DFSP before depositing funds'
+                                    : 'Deposit funds into Settlement account (recordFundsIn)'
+                                }
+                                onClick={() => setDepositTarget(p)}
+                              >
+                                + Funds
+                              </button>
+                              <button
+                                type="button"
+                                className="btn-chip"
+                                disabled={!isActive || p.limits.length === 0}
+                                title="Adjust Net Debit Cap (NDC) and alarm %"
+                                onClick={() => setLimitTarget(p)}
+                              >
+                                Limit
+                              </button>
+                              <button
+                                type="button"
+                                className={isActive ? 'btn-chip btn-chip-warn' : 'btn-chip'}
+                                title={isActive ? 'Deactivate DFSP' : 'Activate DFSP'}
+                                onClick={() => setStatusTarget(p)}
+                              >
+                                {isActive ? 'Disable' : 'Enable'}
+                              </button>
+                            </div>
                           </td>
                         </tr>
                       )
@@ -770,6 +836,32 @@ export default function OverviewPage() {
           </section>
         </main>
       </div>
+
+      {/* ── Write Action Modals ── */}
+      <AddParticipantModal
+        open={addOpen}
+        availableCurrencies={uniqueCurrencies}
+        onClose={() => setAddOpen(false)}
+        onSuccess={(msg) => handleActionSuccess(msg)}
+      />
+
+      <DepositFundsModal
+        participant={depositTarget}
+        onClose={() => setDepositTarget(null)}
+        onSuccess={(msg) => handleActionSuccess(msg, 900)}
+      />
+
+      <AdjustLimitModal
+        participant={limitTarget}
+        onClose={() => setLimitTarget(null)}
+        onSuccess={(msg) => handleActionSuccess(msg)}
+      />
+
+      <ToggleStatusModal
+        participant={statusTarget}
+        onClose={() => setStatusTarget(null)}
+        onSuccess={(msg) => handleActionSuccess(msg)}
+      />
     </div>
   )
 }
