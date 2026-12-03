@@ -1,8 +1,9 @@
 'use client'
 
 import { useEffect, useState, useCallback } from 'react'
+import { InfoTip } from '@/components/InfoTip'
 
-// ── Types matching central-ledger /participants & /accounts responses ──────
+// ── Types matching central-ledger API responses ────────────────────────────
 type AccountBalance = {
   id: number
   ledgerAccountType: string
@@ -11,6 +12,29 @@ type AccountBalance = {
   value: number
   reservedValue?: number
   changedDate?: string
+}
+
+type ParticipantLimitItem = {
+  name: string
+  currency: string
+  limit: {
+    type: string
+    value: number
+    alarmPercentage: number
+  }
+}
+
+type SettlementModelItem = {
+  settlementModelId: number
+  name: string
+  isActive: boolean
+  settlementGranularity: string
+  settlementInterchange: string
+  settlementDelay: string
+  currency: string | null
+  requireLiquidityCheck: boolean
+  ledgerAccountTypeId: string
+  autoPositionReset: boolean
 }
 
 type ParticipantApiItem = {
@@ -29,6 +53,7 @@ type ParticipantApiItem = {
 
 type ParticipantRow = ParticipantApiItem & {
   balances: AccountBalance[]
+  limits: ParticipantLimitItem[]
   accountsLoading: boolean
 }
 
@@ -59,23 +84,24 @@ function formatDisplayName(name: string): string {
   return name
 }
 
-function formatNumber(value: number | undefined): string {
+function formatNumber(value: number | undefined, decimals = 2): string {
   if (value === undefined || value === null || Number.isNaN(value)) return '—'
   return Number(value).toLocaleString('en-US', {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
+    minimumFractionDigits: decimals,
+    maximumFractionDigits: decimals,
   })
 }
 
 function SkeletonRow() {
   return (
     <tr>
-      <th><div className="skeleton" style={{ blockSize: 20, inlineSize: 150 }} /></th>
-      <td><div className="skeleton" style={{ blockSize: 18, inlineSize: 95 }} /></td>
-      <td><div className="skeleton" style={{ blockSize: 18, inlineSize: 80 }} /></td>
-      <td><div className="skeleton" style={{ blockSize: 22, inlineSize: 100 }} /></td>
-      <td><div className="skeleton" style={{ blockSize: 22, inlineSize: 100 }} /></td>
-      <td><div className="skeleton" style={{ blockSize: 22, inlineSize: 64 }} /></td>
+      <th><div className="skeleton" style={{ blockSize: 20, inlineSize: 140 }} /></th>
+      <td><div className="skeleton" style={{ blockSize: 18, inlineSize: 90 }} /></td>
+      <td><div className="skeleton" style={{ blockSize: 18, inlineSize: 64 }} /></td>
+      <td><div className="skeleton" style={{ blockSize: 22, inlineSize: 95 }} /></td>
+      <td><div className="skeleton" style={{ blockSize: 22, inlineSize: 95 }} /></td>
+      <td><div className="skeleton" style={{ blockSize: 22, inlineSize: 115 }} /></td>
+      <td><div className="skeleton" style={{ blockSize: 22, inlineSize: 60 }} /></td>
     </tr>
   )
 }
@@ -112,9 +138,44 @@ function AccountChips({
   )
 }
 
+function LimitChips({ limits }: { limits: ParticipantLimitItem[] }) {
+  if (limits.length === 0) {
+    return <span style={{ color: 'var(--text-muted)', fontSize: '0.8125rem' }}>—</span>
+  }
+
+  return (
+    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.35rem' }}>
+      {limits.map((item) => (
+        <span
+          key={`${item.name}-${item.currency}-${item.limit.type}`}
+          className="balance-chip"
+          title={`Type: ${item.limit.type} | Max Debit: ${formatNumber(item.limit.value, 0)} ${item.currency} | Alert at ${item.limit.alarmPercentage}%`}
+        >
+          <span style={{ color: 'var(--text-muted)', fontWeight: 600 }}>{item.currency}</span>
+          <span style={{ color: 'var(--text-primary)', fontWeight: 600 }}>
+            {formatNumber(item.limit.value, 0)}
+          </span>
+          <span className="alarm-tag">{item.limit.alarmPercentage}% alert</span>
+        </span>
+      ))}
+    </div>
+  )
+}
+
+function HeaderWithTip({ label, description }: { label: string; description: string }) {
+  return (
+    <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}>
+      <span>{label}</span>
+      <InfoTip label={label} description={description} />
+    </span>
+  )
+}
+
 // ── Main Dashboard ─────────────────────────────────────────────────────────
 export default function OverviewPage() {
   const [participants, setParticipants] = useState<ParticipantRow[]>([])
+  const [settlementModels, setSettlementModels] = useState<SettlementModelItem[]>([])
+  const [modelsLoading, setModelsLoading] = useState(true)
   const [loading, setLoading] = useState(true)
   const [refreshing, setRefreshing] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -125,16 +186,31 @@ export default function OverviewPage() {
       setError(null)
       if (isManualRefresh) setRefreshing(true)
 
-      const res = await fetch('/api/participants')
-      const payload = await res.json()
+      const [participantsRes, limitsRes, modelsRes] = await Promise.all([
+        fetch('/api/participants'),
+        fetch('/api/participants/limits').catch(() => null),
+        fetch('/api/settlement-models').catch(() => null),
+      ])
 
-      if (!res.ok) {
-        throw new Error(payload?.error || `HTTP ${res.status}`)
+      const payload = await participantsRes.json()
+      if (!participantsRes.ok) {
+        throw new Error(payload?.error || `HTTP ${participantsRes.status}`)
       }
-
       if (!Array.isArray(payload)) {
         throw new Error('Unexpected response format from /api/participants')
       }
+
+      let allLimits: ParticipantLimitItem[] = []
+      if (limitsRes && limitsRes.ok) {
+        const limitsJson = await limitsRes.json()
+        if (Array.isArray(limitsJson)) allLimits = limitsJson
+      }
+
+      if (modelsRes && modelsRes.ok) {
+        const modelsJson = await modelsRes.json()
+        if (Array.isArray(modelsJson)) setSettlementModels(modelsJson)
+      }
+      setModelsLoading(false)
 
       // Exclude Hub operator account from the participating institutions table
       const dfsps = (payload as ParticipantApiItem[]).filter(
@@ -145,6 +221,7 @@ export default function OverviewPage() {
         dfsps.map((p) => ({
           ...p,
           balances: [],
+          limits: allLimits.filter((l) => l.name === p.name),
           accountsLoading: true,
         }))
       )
@@ -154,16 +231,18 @@ export default function OverviewPage() {
       // Fetch live account balances per participant in parallel
       const enriched = await Promise.all(
         dfsps.map(async (p) => {
+          const pLimits = allLimits.filter((l) => l.name === p.name)
           try {
             const accRes = await fetch(`/api/participants/${encodeURIComponent(p.name)}/accounts`)
             const balances = accRes.ok ? await accRes.json() : []
             return {
               ...p,
               balances: Array.isArray(balances) ? balances : [],
+              limits: pLimits,
               accountsLoading: false,
             }
           } catch {
-            return { ...p, balances: [], accountsLoading: false }
+            return { ...p, balances: [], limits: pLimits, accountsLoading: false }
           }
         })
       )
@@ -172,6 +251,7 @@ export default function OverviewPage() {
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to connect to Mojaloop API')
       setLoading(false)
+      setModelsLoading(false)
     } finally {
       setRefreshing(false)
     }
@@ -309,7 +389,7 @@ export default function OverviewPage() {
               Overview
             </h1>
             <p style={{ margin: '0.25rem 0 0', fontSize: '0.875rem', color: 'var(--text-muted)' }}>
-              Manage and monitor the Mojaloop participant ecosystem.
+              Manage and monitor the Mojaloop participant ecosystem. Hover over any <strong style={{ color: 'var(--text-secondary)' }}>i</strong> icon for details.
             </p>
           </div>
 
@@ -347,8 +427,14 @@ export default function OverviewPage() {
           {/* 3 KPI Summary Cards */}
           <section aria-label="Network summary" className="kpi-grid">
             <div className="surface-card kpi-card">
-              <div style={{ fontSize: '0.8125rem', fontWeight: 500, color: 'var(--text-secondary)' }}>
-                Active participants
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.5rem' }}>
+                <span style={{ fontSize: '0.8125rem', fontWeight: 500, color: 'var(--text-secondary)' }}>
+                  Active participants
+                </span>
+                <InfoTip
+                  label="Active participants"
+                  description="Count of active DFSPs (banks, wallets, or FX providers) connected to the switch, excluding the Hub operator."
+                />
               </div>
               <div className="kpi-value">{loading ? '—' : activeCount}</div>
               <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
@@ -357,8 +443,14 @@ export default function OverviewPage() {
             </div>
 
             <div className="surface-card kpi-card">
-              <div style={{ fontSize: '0.8125rem', fontWeight: 500, color: 'var(--text-secondary)' }}>
-                Active currencies
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.5rem' }}>
+                <span style={{ fontSize: '0.8125rem', fontWeight: 500, color: 'var(--text-secondary)' }}>
+                  Active currencies
+                </span>
+                <InfoTip
+                  label="Active currencies"
+                  description="Distinct currencies provisioned across DFSP ledger accounts for clearing and settlement."
+                />
               </div>
               <div className="kpi-value">{loading ? '—' : uniqueCurrencies.length}</div>
               <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
@@ -367,8 +459,14 @@ export default function OverviewPage() {
             </div>
 
             <div className="surface-card kpi-card">
-              <div style={{ fontSize: '0.8125rem', fontWeight: 500, color: 'var(--text-secondary)' }}>
-                Ledger accounts
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.5rem' }}>
+                <span style={{ fontSize: '0.8125rem', fontWeight: 500, color: 'var(--text-secondary)' }}>
+                  Ledger accounts
+                </span>
+                <InfoTip
+                  label="Ledger accounts"
+                  description="Total POSITION (real-time transfer clearing) and SETTLEMENT (pre-funded liquidity) accounts across all DFSPs."
+                />
               </div>
               <div className="kpi-value">{loading ? '—' : totalAccounts}</div>
               <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
@@ -388,14 +486,20 @@ export default function OverviewPage() {
               justifyContent: 'space-between',
               gap: '0.5rem',
             }}>
-              <h2
-                id="institutions-heading"
-                style={{ margin: 0, fontSize: '1rem', fontWeight: 600, color: 'var(--text-primary)' }}
-              >
-                Participating institutions
-              </h2>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
+                <h2
+                  id="institutions-heading"
+                  style={{ margin: 0, fontSize: '1rem', fontWeight: 600, color: 'var(--text-primary)' }}
+                >
+                  Participating institutions
+                </h2>
+                <InfoTip
+                  label="Participating institutions"
+                  description="Live ledger positions, settlement liquidity, and Net Debit Cap (NDC) risk limits for every onboarded DFSP."
+                />
+              </div>
               <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
-                Source: <code style={{ fontSize: '0.75rem' }}>GET /participants</code>
+                Source: <code style={{ fontSize: '0.75rem' }}>GET /participants · /accounts · /limits</code>
               </span>
             </div>
 
@@ -406,15 +510,51 @@ export default function OverviewPage() {
               className="table-wrapper"
             >
               <table className="data-table">
-                <caption>Live Mojaloop DFSP participants and ledger account balances</caption>
+                <caption>Live Mojaloop DFSP participants, ledger balances, and NDC limits</caption>
                 <thead>
                   <tr>
-                    <th scope="col">Institution</th>
-                    <th scope="col">Participant ID</th>
-                    <th scope="col">Currencies</th>
-                    <th scope="col">Position</th>
-                    <th scope="col">Settlement</th>
-                    <th scope="col">Status</th>
+                    <th scope="col">
+                      <HeaderWithTip
+                        label="Institution"
+                        description="Display name of the participating Digital Financial Service Provider (DFSP)."
+                      />
+                    </th>
+                    <th scope="col">
+                      <HeaderWithTip
+                        label="Participant ID"
+                        description="Unique FSP identifier used in FSPIOP headers and central-ledger API calls."
+                      />
+                    </th>
+                    <th scope="col">
+                      <HeaderWithTip
+                        label="Currencies"
+                        description="Currencies enabled for this DFSP to send and receive transfers."
+                      />
+                    </th>
+                    <th scope="col">
+                      <HeaderWithTip
+                        label="Position"
+                        description="Net transfer balance on the switch. Negative (-) = owed to the DFSP; positive (+) = owed by the DFSP."
+                      />
+                    </th>
+                    <th scope="col">
+                      <HeaderWithTip
+                        label="Settlement"
+                        description="Pre-funded liquidity recorded in the DFSP's settlement account to guarantee transfers."
+                      />
+                    </th>
+                    <th scope="col">
+                      <HeaderWithTip
+                        label="NDC Limit"
+                        description="Net Debit Cap: maximum net debit amount allowed before outgoing transfers are blocked, plus the alert threshold (%)."
+                      />
+                    </th>
+                    <th scope="col">
+                      <HeaderWithTip
+                        label="Status"
+                        description="Indicates whether this DFSP is currently active and permitted to transact on the hub."
+                      />
+                    </th>
                   </tr>
                 </thead>
                 <tbody>
@@ -426,7 +566,7 @@ export default function OverviewPage() {
                     </>
                   ) : participants.length === 0 ? (
                     <tr>
-                      <td colSpan={6} style={{ textAlign: 'center', padding: '2.5rem', color: 'var(--text-muted)' }}>
+                      <td colSpan={7} style={{ textAlign: 'center', padding: '2.5rem', color: 'var(--text-muted)' }}>
                         {error
                           ? 'No data loaded — verify central-ledger port 3001 is accessible from this machine.'
                           : 'No participating institutions found.'}
@@ -504,6 +644,9 @@ export default function OverviewPage() {
                             />
                           </td>
                           <td>
+                            <LimitChips limits={p.limits} />
+                          </td>
+                          <td>
                             <span className={isActive ? 'pill pill-active' : 'pill pill-inactive'}>
                               {isActive ? 'Active' : 'Inactive'}
                             </span>
@@ -515,6 +658,115 @@ export default function OverviewPage() {
                 </tbody>
               </table>
             </div>
+          </section>
+
+          {/* Settlement Models Card */}
+          <section className="surface-card models-section" aria-labelledby="models-heading" style={{ overflow: 'clip' }}>
+            <div style={{
+              padding: '1.25rem 1.5rem',
+              borderBlockEnd: '1px solid var(--border-subtle)',
+              display: 'flex',
+              flexWrap: 'wrap',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: '0.5rem',
+            }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
+                <h2
+                  id="models-heading"
+                  style={{ margin: 0, fontSize: '1rem', fontWeight: 600, color: 'var(--text-primary)' }}
+                >
+                  Settlement models
+                </h2>
+                <InfoTip
+                  label="Settlement models"
+                  description="Settlement rules configured in central-ledger that define how and when DFSP transfers are netted and settled."
+                />
+              </div>
+              <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
+                Source: <code style={{ fontSize: '0.75rem' }}>GET /settlementModels</code>
+              </span>
+            </div>
+
+            {modelsLoading ? (
+              <div className="models-grid">
+                <div className="model-card"><div className="skeleton" style={{ blockSize: 90, inlineSize: '100%' }} /></div>
+                <div className="model-card"><div className="skeleton" style={{ blockSize: 90, inlineSize: '100%' }} /></div>
+              </div>
+            ) : settlementModels.length === 0 ? (
+              <div style={{ padding: '2rem', textAlign: 'center', fontSize: '0.875rem', color: 'var(--text-muted)' }}>
+                No settlement models configured.
+              </div>
+            ) : (
+              <div className="models-grid">
+                {settlementModels.map((model) => (
+                  <article key={model.settlementModelId} className="model-card">
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.5rem' }}>
+                      <div>
+                        <div style={{ fontSize: '0.9375rem', fontWeight: 700, color: 'var(--text-primary)' }}>
+                          {model.name}
+                        </div>
+                        <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginBlockStart: '2px' }}>
+                          Currency: <strong>{model.currency ?? 'All currencies (Default)'}</strong>
+                        </div>
+                      </div>
+                      <span className={model.isActive ? 'pill pill-active' : 'pill pill-inactive'}>
+                        {model.isActive ? 'Active' : 'Inactive'}
+                      </span>
+                    </div>
+
+                    <div className="model-meta-grid">
+                      <div>
+                        <div className="model-meta-label">
+                          <span>Granularity</span>
+                          <InfoTip
+                            label="Granularity"
+                            description="NET batches multiple transfers into one net settlement per window; GROSS settles each transfer individually."
+                          />
+                        </div>
+                        <div className="model-meta-value">{model.settlementGranularity}</div>
+                      </div>
+
+                      <div>
+                        <div className="model-meta-label">
+                          <span>Interchange</span>
+                          <InfoTip
+                            label="Interchange"
+                            description="MULTILATERAL nets balances across all participants via the Hub; BILATERAL settles directly between pairs."
+                          />
+                        </div>
+                        <div className="model-meta-value">{model.settlementInterchange}</div>
+                      </div>
+
+                      <div>
+                        <div className="model-meta-label">
+                          <span>Delay</span>
+                          <InfoTip
+                            label="Delay"
+                            description="DEFERRED clears transfers immediately and settles later when a settlement window closes; IMMEDIATE settles per transfer."
+                          />
+                        </div>
+                        <div className="model-meta-value">{model.settlementDelay}</div>
+                      </div>
+
+                      <div>
+                        <div className="model-meta-label">
+                          <span>Liquidity &amp; Reset</span>
+                          <InfoTip
+                            label="Liquidity and auto reset"
+                            description="Liquidity Check validates funds against NDC before transfer; Auto Position Reset clears position upon settlement."
+                          />
+                        </div>
+                        <div className="model-meta-value">
+                          {model.requireLiquidityCheck ? 'Check On' : 'Check Off'} ·{' '}
+                          {model.autoPositionReset ? 'Auto Reset' : 'Manual'}
+                        </div>
+                      </div>
+                    </div>
+                  </article>
+                ))}
+              </div>
+            )}
           </section>
         </main>
       </div>

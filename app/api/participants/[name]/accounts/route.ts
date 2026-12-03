@@ -5,5 +5,6 @@ export async function GET(
   { params }: { params: Promise<{ name: string }> }
 ) {
   const { name } = await params
+  console.log(`Fetching accounts for participant: ${name}`)
   return fetchFromCentralLedger(`/participants/${encodeURIComponent(name)}/accounts`)
 }

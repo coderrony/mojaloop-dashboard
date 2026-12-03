@@ -304,7 +304,8 @@ body {
   --label-3: "Currencies";
   --label-4: "Position";
   --label-5: "Settlement";
-  --label-6: "Status";
+  --label-6: "NDC Limit";
+  --label-7: "Status";
 }
 
 .data-table caption {
@@ -403,6 +404,134 @@ body {
   .data-table tbody td:nth-child(4)::before { content: var(--label-4) ": "; color: var(--text-muted); font-size: 0.75rem; font-weight: 600; }
   .data-table tbody td:nth-child(5)::before { content: var(--label-5) ": "; color: var(--text-muted); font-size: 0.75rem; font-weight: 600; }
   .data-table tbody td:nth-child(6)::before { content: var(--label-6) ": "; color: var(--text-muted); font-size: 0.75rem; font-weight: 600; }
+  .data-table tbody td:nth-child(7)::before { content: var(--label-7) ": "; color: var(--text-muted); font-size: 0.75rem; font-weight: 600; }
+}
+
+/* Accessible Hover / Focus Toggletips (Native Popover + Interest Invoker) */
+.info-tip-anchor {
+  display: inline-flex;
+  align-items: center;
+  vertical-align: middle;
+}
+
+.info-tip-btn {
+  inline-size: 16px;
+  block-size: 16px;
+  border-radius: 9999px;
+  border: 1px solid #cbd5e1;
+  background: var(--bg-surface);
+  color: var(--text-muted);
+  font-size: 0.6875rem;
+  font-weight: 700;
+  font-style: italic;
+  font-family: Georgia, serif;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: help;
+  padding: 0;
+  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.info-tip-btn:hover,
+.info-tip-btn:focus-visible,
+.info-tip-btn[aria-expanded="true"] {
+  background: var(--brand-tint);
+  border-color: var(--brand-primary);
+  color: var(--brand-primary);
+  outline: none;
+}
+
+.info-tip-btn:focus-visible {
+  box-shadow: 0 0 0 2px rgba(11, 79, 74, 0.25);
+}
+
+[interestfor] {
+  --interest-delay-start: 0.15s;
+  interest-delay-start: var(--interest-delay-start);
+  --interest-delay-end: 0.12s;
+  interest-delay-end: var(--interest-delay-end);
+}
+
+.info-tip-popover[popover] {
+  max-inline-size: min(270px, 85dvw);
+  padding: 0.6rem 0.8rem;
+  border-radius: 8px;
+  border: 1px solid #1e293b;
+  background: #0f172a;
+  color: #f8fafc;
+  font-size: 0.75rem;
+  font-weight: 400;
+  line-height: 1.5;
+  text-transform: none;
+  letter-spacing: normal;
+  box-shadow: 0 10px 25px -5px rgba(15, 23, 42, 0.25);
+  text-align: start;
+}
+
+@supports (position-area: block-start) {
+  .info-tip-popover[popover] {
+    inset: auto;
+    margin: 0.35rem 0;
+    position-area: block-start;
+    position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline;
+  }
+}
+
+/* Settlement Models Grid */
+.models-section {
+  margin-block-start: 1.5rem;
+}
+
+.models-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  gap: 1rem;
+  padding: 1.25rem 1.5rem;
+}
+
+.model-card {
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-subtle);
+  border-radius: 10px;
+  padding: 1rem 1.15rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+}
+
+.model-meta-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.65rem 1rem;
+}
+
+.model-meta-label {
+  display: flex;
+  align-items: center;
+  gap: 0.3rem;
+  font-size: 0.6875rem;
+  font-weight: 600;
+  color: var(--text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.model-meta-value {
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: var(--text-primary);
+  margin-block-start: 0.15rem;
+}
+
+.alarm-tag {
+  font-size: 0.6875rem;
+  font-weight: 600;
+  color: var(--warning-text);
+  background: var(--warning-bg);
+  border-radius: 4px;
+  padding: 0.05rem 0.35rem;
 }
 
 /* Loading skeleton */
