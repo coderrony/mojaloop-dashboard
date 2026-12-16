@@ -326,7 +326,7 @@ export default function OverviewPage() {
             Hub Admin
           </div>
           <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginBlockStart: '2px' }}>
-            central-ledger:3001
+            HTTPS API Gateway
           </div>
         </div>
       </aside>
@@ -599,7 +599,7 @@ export default function OverviewPage() {
                     <tr>
                       <td colSpan={8} style={{ textAlign: 'center', padding: '2.5rem', color: 'var(--text-muted)' }}>
                         {error
-                          ? 'No data loaded — verify central-ledger port 3001 is accessible from this machine.'
+                          ? 'No data loaded — verify the HTTPS API Gateway URL and Bearer token configuration.'
                           : 'No participating institutions found.'}
                       </td>
                     </tr>

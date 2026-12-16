@@ -1,9 +1,13 @@
 import { NextResponse, connection } from 'next/server'
 
-const DEFAULT_BASE_URL = 'http://36.255.69.107:3001'
+const DEFAULT_BASE_URL = 'https://mojaloop.spectrumbd.net/central-admin'
 
 function getBaseUrl() {
   return (process.env.CENTRAL_LEDGER_URL || DEFAULT_BASE_URL).replace(/\/$/, '')
+}
+
+function getApiToken() {
+  return process.env.CENTRAL_LEDGER_API_TOKEN?.trim() || ''
 }
 
 /**
@@ -17,11 +21,13 @@ export async function requestCentralLedger(
   const baseUrl = getBaseUrl()
   const url = `${baseUrl}${path}`
   const method = options.method ?? 'GET'
+  const apiToken = getApiToken()
 
   const res = await fetch(url, {
     method,
     headers: {
       Accept: 'application/json',
+      ...(apiToken ? { Authorization: `Bearer ${apiToken}` } : {}),
       ...(options.body !== undefined ? { 'Content-Type': 'application/json' } : {}),
     },
     ...(options.body !== undefined ? { body: JSON.stringify(options.body) } : {}),
