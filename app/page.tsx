@@ -2,7 +2,27 @@
 
 import { useEffect, useState, useCallback } from 'react'
 import { InfoTip } from '@/components/InfoTip'
+import { LoginGate } from '@/components/LoginGate'
 import { readJsonResponse } from '@/lib/client-api'
+
+type AuthRole = 'SUPER_ADMIN' | 'DFSP_ADMIN' | 'VIEWER'
+type AuthSession = {
+  authenticated: boolean
+  user: {
+    sub: string
+    username: string
+    name: string
+    email: string
+    roles: AuthRole[]
+    primaryRole: AuthRole
+  } | null
+  permissions: {
+    canView: boolean
+    canDepositFunds: boolean
+    canUpdateLimits: boolean
+    canManageParticipants: boolean
+  } | null
+}
 import {
   AddParticipantModal,
   AdjustLimitModal,
@@ -180,8 +200,20 @@ function HeaderWithTip({ label, description }: { label: string; description: str
   )
 }
 
+function getUserInitials(name?: string | null, username?: string | null): string {
+  const source = (name || username || 'HA').trim()
+  const parts = source.split(/\s+/).filter(Boolean)
+  if (parts.length >= 2) {
+    return `${parts[0][0]}${parts[1][0]}`.toUpperCase()
+  }
+  return source.slice(0, 2).toUpperCase()
+}
+
 // ── Main Dashboard ─────────────────────────────────────────────────────────
 export default function OverviewPage() {
+  const [authLoading, setAuthLoading] = useState(true)
+  const [session, setSession] = useState<AuthSession | null>(null)
+  const [authError, setAuthError] = useState<string | null>(null)
   const [participants, setParticipants] = useState<ParticipantRow[]>([])
   const [settlementModels, setSettlementModels] = useState<SettlementModelItem[]>([])
   const [modelsLoading, setModelsLoading] = useState(true)
@@ -197,12 +229,36 @@ export default function OverviewPage() {
   const [limitTarget, setLimitTarget] = useState<ModalParticipant | null>(null)
   const [statusTarget, setStatusTarget] = useState<ModalParticipant | null>(null)
 
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search)
+    const errParam = params.get('authError')
+    if (errParam) {
+      setAuthError(errParam)
+    }
+
+    fetch('/api/auth/session', { cache: 'no-store' })
+      .then((res) => readJsonResponse<AuthSession>(res))
+      .then((data) => {
+        setSession(data)
+        setAuthLoading(false)
+      })
+      .catch(() => {
+        setSession({ authenticated: false, user: null, permissions: null })
+        setAuthLoading(false)
+      })
+  }, [])
+
   const loadData = useCallback(async (isManualRefresh = false) => {
     try {
       setError(null)
       if (isManualRefresh) setRefreshing(true)
 
       const res = await fetch('/api/overview')
+      if (res.status === 401) {
+        setSession({ authenticated: false, user: null, permissions: null })
+        setAuthError('Your session expired. Please sign in again.')
+        return
+      }
       const data = await readJsonResponse<{
         participants: Array<
           ParticipantApiItem & {
@@ -238,8 +294,10 @@ export default function OverviewPage() {
   }, [])
 
   useEffect(() => {
-    loadData()
-  }, [loadData])
+    if (session?.authenticated) {
+      loadData()
+    }
+  }, [session?.authenticated, loadData])
 
   const handleActionSuccess = useCallback(
     (message: string, delayMs = 0) => {
@@ -269,6 +327,29 @@ export default function OverviewPage() {
     (sum, p) => sum + (p.balances.length || p.accounts?.length || 0),
     0
   )
+
+  if (authLoading) {
+    return (
+      <main
+        style={{
+          minBlockSize: '100dvh',
+          display: 'grid',
+          placeItems: 'center',
+          color: 'var(--text-muted)',
+          fontSize: '0.875rem',
+        }}
+      >
+        Verifying Keycloak session…
+      </main>
+    )
+  }
+
+  if (!session?.authenticated || !session.user || !session.permissions) {
+    return <LoginGate authError={authError} />
+  }
+
+  const currentUser = session.user
+  const perms = session.permissions
 
   return (
     <div className="app-shell">
@@ -323,10 +404,15 @@ export default function OverviewPage() {
 
         <div style={{ borderBlockStart: '1px solid var(--border-light)', paddingBlockStart: '0.85rem', paddingInline: '0.5rem' }}>
           <div style={{ fontSize: '0.8125rem', fontWeight: 600, color: 'var(--text-primary)' }}>
-            Hub Admin
+            {currentUser.name || currentUser.username}
           </div>
-          <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginBlockStart: '2px' }}>
-            HTTPS API Gateway
+          {currentUser.email && (
+            <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', marginBlockStart: '2px', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+              {currentUser.email}
+            </div>
+          )}
+          <div style={{ fontSize: '0.6875rem', color: 'var(--text-muted)', marginBlockStart: '4px' }}>
+            HTTPS Gateway · Keycloak OIDC
           </div>
         </div>
       </aside>
@@ -354,9 +440,10 @@ export default function OverviewPage() {
             >
               {refreshing ? 'Refreshing…' : '↻ Refresh'}
             </button>
-            <span className="pill pill-sandbox">Sandbox</span>
+            <span className="pill pill-sandbox">{currentUser.primaryRole}</span>
             <div
-              aria-label="Hub Admin profile"
+              title={`${currentUser.name || currentUser.username} (${currentUser.primaryRole})`}
+              aria-label={`${currentUser.name || currentUser.username} profile`}
               style={{
                 inlineSize: 32,
                 blockSize: 32,
@@ -370,8 +457,15 @@ export default function OverviewPage() {
                 fontWeight: 700,
               }}
             >
-              HA
+              {getUserInitials(currentUser.name, currentUser.username)}
             </div>
+            <a
+              href="/api/auth/logout"
+              className="btn-secondary"
+              style={{ textDecoration: 'none' }}
+            >
+              Sign out
+            </a>
           </div>
         </header>
 
@@ -395,13 +489,22 @@ export default function OverviewPage() {
               </p>
             </div>
 
-            <button
-              type="button"
-              className="btn-primary"
-              onClick={() => setAddOpen(true)}
-            >
-              + Add DFSP
-            </button>
+            {perms.canManageParticipants ? (
+              <button
+                type="button"
+                className="btn-primary"
+                onClick={() => setAddOpen(true)}
+              >
+                + Add DFSP
+              </button>
+            ) : (
+              <span
+                className="pill pill-inactive"
+                title={`Signed in as ${currentUser.primaryRole}. Only SUPER_ADMIN can onboard DFSPs.`}
+              >
+                {currentUser.primaryRole === 'DFSP_ADMIN' ? 'DFSP Admin Access' : 'Read-only Viewer'}
+              </span>
+            )}
           </div>
 
           {/* Success / Status Feedback Banner */}
@@ -688,11 +791,13 @@ export default function OverviewPage() {
                               <button
                                 type="button"
                                 className="btn-chip"
-                                disabled={!isActive || !hasSettlement || p.accountsLoading}
+                                disabled={!perms.canDepositFunds || !isActive || !hasSettlement || p.accountsLoading}
                                 title={
-                                  !isActive
-                                    ? 'Activate DFSP before depositing funds'
-                                    : 'Deposit funds into Settlement account (recordFundsIn)'
+                                  !perms.canDepositFunds
+                                    ? 'Requires SUPER_ADMIN or DFSP_ADMIN role'
+                                    : !isActive
+                                      ? 'Activate DFSP before depositing funds'
+                                      : 'Deposit funds into Settlement account (recordFundsIn)'
                                 }
                                 onClick={() => setDepositTarget(p)}
                               >
@@ -701,8 +806,12 @@ export default function OverviewPage() {
                               <button
                                 type="button"
                                 className="btn-chip"
-                                disabled={!isActive || p.limits.length === 0}
-                                title="Adjust Net Debit Cap (NDC) and alarm %"
+                                disabled={!perms.canUpdateLimits || !isActive || p.limits.length === 0}
+                                title={
+                                  !perms.canUpdateLimits
+                                    ? 'Requires SUPER_ADMIN or DFSP_ADMIN role'
+                                    : 'Adjust Net Debit Cap (NDC) and alarm %'
+                                }
                                 onClick={() => setLimitTarget(p)}
                               >
                                 Limit
@@ -710,7 +819,14 @@ export default function OverviewPage() {
                               <button
                                 type="button"
                                 className={isActive ? 'btn-chip btn-chip-warn' : 'btn-chip'}
-                                title={isActive ? 'Deactivate DFSP' : 'Activate DFSP'}
+                                disabled={!perms.canManageParticipants}
+                                title={
+                                  !perms.canManageParticipants
+                                    ? 'Requires SUPER_ADMIN role'
+                                    : isActive
+                                      ? 'Deactivate DFSP'
+                                      : 'Activate DFSP'
+                                }
                                 onClick={() => setStatusTarget(p)}
                               >
                                 {isActive ? 'Disable' : 'Enable'}

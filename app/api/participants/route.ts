@@ -1,11 +1,16 @@
 import { NextResponse } from 'next/server'
+import { requireAuth } from '@/lib/auth'
 import { fetchFromCentralLedger, requestCentralLedger } from '@/lib/central-ledger'
 
 export async function GET() {
+  const auth = await requireAuth('view')
+  if (!auth.ok) return auth.response
   return fetchFromCentralLedger('/participants')
 }
 
 export async function POST(request: Request) {
+  const auth = await requireAuth('manage')
+  if (!auth.ok) return auth.response
   try {
     const body = await request.json()
     const name = typeof body?.name === 'string' ? body.name.trim() : ''

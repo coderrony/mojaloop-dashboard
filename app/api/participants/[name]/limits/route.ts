@@ -1,10 +1,13 @@
 import { NextResponse } from 'next/server'
+import { requireAuth } from '@/lib/auth'
 import { fetchFromCentralLedger } from '@/lib/central-ledger'
 
 export async function PUT(
   request: Request,
   { params }: { params: Promise<{ name: string }> }
 ) {
+  const auth = await requireAuth('limits')
+  if (!auth.ok) return auth.response
   const { name } = await params
   try {
     const body = await request.json()

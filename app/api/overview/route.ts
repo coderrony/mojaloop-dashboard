@@ -1,4 +1,5 @@
 import { NextResponse, connection } from 'next/server'
+import { requireAuth } from '@/lib/auth'
 import { requestCentralLedger } from '@/lib/central-ledger'
 
 type RawParticipant = {
@@ -27,6 +28,8 @@ type RawLimit = {
 
 export async function GET() {
   await connection()
+  const auth = await requireAuth('view')
+  if (!auth.ok) return auth.response
   try {
     const [participantsRes, limitsRes, modelsRes] = await Promise.all([
       requestCentralLedger('/participants'),

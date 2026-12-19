@@ -1,11 +1,14 @@
 import { randomUUID } from 'node:crypto'
 import { NextResponse } from 'next/server'
+import { requireAuth } from '@/lib/auth'
 import { fetchFromCentralLedger } from '@/lib/central-ledger'
 
 export async function POST(
   request: Request,
   { params }: { params: Promise<{ name: string; id: string }> }
 ) {
+  const auth = await requireAuth('deposit')
+  if (!auth.ok) return auth.response
   const { name, id } = await params
   const accountId = Number(id)
 
